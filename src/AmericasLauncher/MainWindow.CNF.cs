@@ -968,18 +968,19 @@ public partial class MainWindow
     /// <summary>Shows the saves folder of each CNF runner on the Save page. Each box shows its own runner's folder.</summary>
     private void RefreshCnfSavePaths()
     {
-        SetCnfSaveBox(CnfSavePathBox, CnfSaveOpenButton, CnfOriginalFolder);
-        SetCnfSaveBox(CnfCommunitySavePathBox, CnfCommunitySaveOpenButton, CnfCommunityFolder);
-        SetCnfSaveBox(CnfAmdSavePathBox, CnfAmdSaveOpenButton, CnfAmdFolder);
+        SetCnfSaveBox(CnfSavePathBox, CnfSaveOpenButton, CnfOriginalFolder, CnfSaveSlotsList, CnfSaveSummaryText);
+        SetCnfSaveBox(CnfCommunitySavePathBox, CnfCommunitySaveOpenButton, CnfCommunityFolder, CnfCommunitySaveSlotsList, CnfCommunitySaveSummaryText);
+        SetCnfSaveBox(CnfAmdSavePathBox, CnfAmdSaveOpenButton, CnfAmdFolder, CnfAmdSaveSlotsList, CnfAmdSaveSummaryText);
     }
 
-    private static void SetCnfSaveBox(TextBox? box, Button? open, string folder)
+    private static void SetCnfSaveBox(TextBox? box, Button? open, string folder, ItemsControl? slotsList, TextBlock? summaryText)
     {
         if (box == null || open == null) return;
         var saves = FindSavesFolderIn(Path.Combine(folder, "data"));
         box.Text = saves ?? Localizer.T("Not found yet. Start CNF once so its data\\TITLE_ID\\saves folder is created, then press Refresh.");
         box.FlowDirection = saves == null && Localizer.RightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         open.IsEnabled = saves != null;
+        UpdateRunnerSaveSlots(slotsList, summaryText, saves);
     }
 
     private static void OpenCnfSaves(string folder)

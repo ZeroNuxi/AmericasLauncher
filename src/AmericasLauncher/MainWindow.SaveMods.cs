@@ -86,11 +86,70 @@ public partial class MainWindow
 
     private string? _savesFolder;
 
+    private void SaveList_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+    {
+        if (SaveView == null) return;
+        if (sender is DependencyObject obj)
+        {
+            var inner = FindVisualChild<ScrollViewer>(obj);
+            if (inner != null && inner.ScrollableHeight > 0)
+            {
+                if ((e.Delta > 0 && inner.VerticalOffset > 0) || (e.Delta < 0 && inner.VerticalOffset < inner.ScrollableHeight))
+                    return;
+            }
+        }
+        e.Handled = true;
+        var forwarded = new System.Windows.Input.MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+        {
+            RoutedEvent = UIElement.MouseWheelEvent,
+            Source = sender
+        };
+        SaveView.RaiseEvent(forwarded);
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T match) return match;
+            var nested = FindVisualChild<T>(child);
+            if (nested != null) return nested;
+        }
+        return null;
+    }
+
+    private static void UpdateRunnerSaveSlots(ItemsControl? list, TextBlock? summaryText, string? savesDir)
+    {
+        var slots = SaveMetadataService.ReadFolder(savesDir);
+        if (list != null)
+        {
+            list.ItemsSource = slots;
+            list.Visibility = slots.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (summaryText != null)
+        {
+            if (slots.Count == 0)
+            {
+                summaryText.Text = "";
+                summaryText.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                var top = slots[0];
+                var pct = top.HasPercent ? $" ({top.PercentText})" : "";
+                summaryText.Text = $"{slots.Count} {(slots.Count == 1 ? "save" : "saves")}  ·  {top.Title}{pct}";
+                summaryText.Visibility = Visibility.Visible;
+            }
+        }
+    }
+
     private void RefreshSavePage()
     {
         if (SavePathBox == null) return;
         _savesFolder = FindSavesFolder();
         SaveOpenButton.IsEnabled = _savesFolder != null;
+        UpdateRunnerSaveSlots(DarnerSaveSlotsList, DarnerSaveSummaryText, _savesFolder);
         if (_savesFolder == null)
         {
             SavePathBox.Text = Path.Combine(VictoryHome(), "data", "<TITLE_ID>", "saves");
@@ -233,6 +292,7 @@ public partial class MainWindow
         var data = Path.Combine(VictoryBasedHome(), "data");
         _vicSavesFolder = FindSavesFolderIn(data);
         SaveVicOpenButton.IsEnabled = _vicSavesFolder != null;
+        UpdateRunnerSaveSlots(VictorySaveSlotsList, VictorySaveSummaryText, _vicSavesFolder);
         if (_vicSavesFolder == null)
         {
             SaveVicPathBox.Text = Path.Combine(data, "<TITLE_ID>", "saves");

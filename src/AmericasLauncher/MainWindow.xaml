@@ -2176,6 +2176,95 @@
 
                 <!-- VIEW: SAVE (Darner & Victory Based Runners in one page) -->
                 <ScrollViewer x:Name="SaveView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer.Resources>
+                        <BooleanToVisibilityConverter x:Key="SaveBoolToVis"/>
+                        <Style x:Key="ContextActionButton" TargetType="Button">
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="BorderBrush" Value="Transparent"/>
+                            <Setter Property="BorderThickness" Value="1"/>
+                            <Setter Property="Foreground" Value="#E2E8F0"/>
+                            <Setter Property="Cursor" Value="Hand"/>
+                            <Setter Property="MinHeight" Value="32"/>
+                            <Setter Property="FocusVisualStyle" Value="{StaticResource ModernFocusVisual}"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#25324B"/>
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#36486B"/>
+                                            </Trigger>
+                                            <Trigger Property="IsPressed" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#1B2538"/>
+                                            </Trigger>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter Property="Opacity" Value="0.45"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                        <Style x:Key="SaveTypeBadgeStyle" TargetType="Border">
+                            <Setter Property="CornerRadius" Value="5"/>
+                            <Setter Property="BorderThickness" Value="1"/>
+                            <Setter Property="Padding" Value="6,1"/>
+                            <Setter Property="VerticalAlignment" Value="Center"/>
+                            <Setter Property="Background" Value="#143A5A"/>
+                            <Setter Property="BorderBrush" Value="#0067C0"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsAutosave}" Value="True">
+                                    <Setter Property="Background" Value="#33250B"/>
+                                    <Setter Property="BorderBrush" Value="#785116"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                        <Style x:Key="SaveTypeBadgeTextStyle" TargetType="TextBlock">
+                            <Setter Property="FontSize" Value="10.5"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                            <Setter Property="Foreground" Value="#71D6FF"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsAutosave}" Value="True">
+                                    <Setter Property="Foreground" Value="#FBBF24"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                        <DataTemplate x:Key="RunnerSaveSlotTemplate">
+                            <Grid Margin="2,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="88"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="88" Height="50" CornerRadius="6" Background="#161B26" BorderBrush="#3A4458" BorderThickness="1" Margin="0,0,12,0">
+                                    <Grid>
+                                        <TextBlock Text="&#xE74E;" FontFamily="Segoe MDL2 Assets" FontSize="15" Foreground="#475569" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Border CornerRadius="5">
+                                            <Border.Background>
+                                                <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                                            </Border.Background>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <WrapPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                        <Border Background="#143A5A" BorderBrush="#0067C0" BorderThickness="1" CornerRadius="5" Padding="6,1" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                Visibility="{Binding HasPercent, Converter={StaticResource SaveBoolToVis}}">
+                                            <TextBlock Text="{Binding PercentText}" FontSize="10.5" FontWeight="SemiBold" Foreground="#71D6FF"/>
+                                        </Border>
+                                        <Border Style="{StaticResource SaveTypeBadgeStyle}" Margin="0,0,6,0">
+                                            <TextBlock Text="{Binding TypeLabel}" Style="{StaticResource SaveTypeBadgeTextStyle}"/>
+                                        </Border>
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding MetaLine}" FontSize="11.5" Foreground="{DynamicResource Text.Secondary}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ScrollViewer.Resources>
                     <StackPanel Margin="0,0,0,16">
                         <TextBlock Text="Save" FontSize="32" FontWeight="Bold" Foreground="#F8FAFC"/>
                         <TextBlock Text="All Victory-based runners support this page."
@@ -2209,13 +2298,47 @@
                                     </WrapPanel>
                                     <TextBlock x:Name="AutoSaveInfoText" FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                 </StackPanel>
-                                <ListBox x:Name="AutoSaveListBox" Background="#0F131C" BorderBrush="#273145" BorderThickness="1" Foreground="#E2E8F0" FontSize="12.5">
+                                <ListBox x:Name="AutoSaveListBox" Background="#0F131C" BorderBrush="#273145" BorderThickness="1" Foreground="#E2E8F0" FontSize="12.5" ScrollViewer.HorizontalScrollBarVisibility="Disabled" PreviewMouseWheel="SaveList_PreviewMouseWheel" PreviewMouseRightButtonDown="SaveList_PreviewMouseRightButtonDown" PreviewMouseRightButtonUp="SaveList_PreviewMouseRightButtonUp">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
-                                            <StackPanel Orientation="Horizontal" Margin="2,3">
-                                                <TextBlock Text="{Binding Name}" Foreground="#E2E8F0" Margin="0,0,12,0"/>
-                                                <TextBlock Text="{Binding InstalledOn}" Foreground="#4ADE80" FontWeight="SemiBold"/>
-                                            </StackPanel>
+                                            <Grid Margin="2,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="88"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="0" Width="88" Height="50" CornerRadius="6" Background="#161D2B" BorderBrush="#2E3A52" BorderThickness="1" Margin="0,0,12,0">
+                                                    <Grid>
+                                                        <TextBlock Text="&#xE74E;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#475569" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        <Border CornerRadius="5">
+                                                            <Border.Background>
+                                                                <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                                                            </Border.Background>
+                                                        </Border>
+                                                    </Grid>
+                                                </Border>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <WrapPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="#F8FAFC" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                        <Border Background="#143A5A" BorderBrush="#0067C0" BorderThickness="1" CornerRadius="5" Padding="6,1" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                                Visibility="{Binding HasPercent, Converter={StaticResource SaveBoolToVis}}">
+                                                            <TextBlock Text="{Binding PercentText}" FontSize="10.5" FontWeight="SemiBold" Foreground="#71D6FF"/>
+                                                        </Border>
+                                                        <Border Background="#112B1B" BorderBrush="#2E6B42" BorderThickness="1" CornerRadius="5" Padding="6,1" VerticalAlignment="Center"
+                                                                Visibility="{Binding HasInstalled, Converter={StaticResource SaveBoolToVis}}">
+                                                            <TextBlock Text="{Binding InstalledOn}" FontSize="10.5" FontWeight="SemiBold" Foreground="#6CCB5F"/>
+                                                        </Border>
+                                                    </WrapPanel>
+                                                    <WrapPanel Margin="0,4,0,0" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Mission}" FontSize="11.5" Foreground="#C8C8C8" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" VerticalAlignment="Center"
+                                                                   Visibility="{Binding HasMission, Converter={StaticResource SaveBoolToVis}}"/>
+                                                        <Border Style="{StaticResource SaveTypeBadgeStyle}" Margin="0,0,8,0"
+                                                                Visibility="{Binding HasType, Converter={StaticResource SaveBoolToVis}}">
+                                                            <TextBlock Text="{Binding TypeLabel}" Style="{StaticResource SaveTypeBadgeTextStyle}"/>
+                                                        </Border>
+                                                        <TextBlock Text="{Binding MetaSummary}" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center"/>
+                                                    </WrapPanel>
+                                                </StackPanel>
+                                            </Grid>
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
                                 </ListBox>
@@ -2225,7 +2348,10 @@
                         <Border Background="{DynamicResource Surface.Card}" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" CornerRadius="16" Padding="20,16" Margin="0,0,0,16">
                             <Expander Style="{StaticResource CardExpanderStyle}" IsExpanded="False">
                                 <Expander.Header>
-                                    <TextBlock Text="Darner Save folder" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource Text.Primary}"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Darner Save folder" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource Text.Primary}"/>
+                                        <TextBlock x:Name="DarnerSaveSummaryText" FontSize="12" Foreground="{DynamicResource Accent.Light}" FontWeight="SemiBold" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
                                 </Expander.Header>
                                 <StackPanel>
                                                                 <TextBlock Text="Found automatically: %LOCALAPPDATA%\darner\data\&lt;TITLE_ID&gt;\saves. The title ID is different on every computer, so the launcher looks it up for you. The folder cannot be changed here."
@@ -2236,13 +2362,17 @@
                                                                     <Button Style="{StaticResource SecondaryButton}" Content="Refresh" Click="SaveRefresh_Click"/>
                                                                 </WrapPanel>
                                                                 <TextBlock x:Name="SaveInfoText" FontSize="12" Foreground="{DynamicResource Text.Secondary}" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                                                <ListBox x:Name="DarnerSaveSlotsList" Tag="Darner" PreviewMouseWheel="SaveList_PreviewMouseWheel" PreviewMouseRightButtonDown="SaveList_PreviewMouseRightButtonDown" PreviewMouseRightButtonUp="SaveList_PreviewMouseRightButtonUp" ItemTemplate="{StaticResource RunnerSaveSlotTemplate}" MaxHeight="220" Background="#1B1B1B" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" Margin="0,8,0,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"/>
                                                             </StackPanel>
                             </Expander>
                         </Border>
                         <Border Background="{DynamicResource Surface.Card}" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" CornerRadius="16" Padding="20,16" Margin="0,0,0,16">
                             <Expander Style="{StaticResource CardExpanderStyle}" IsExpanded="False">
                                 <Expander.Header>
-                                    <TextBlock Text="VIctory Based Runners Save folder" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource Text.Primary}"/>
+                                    <StackPanel>
+                                        <TextBlock Text="VIctory Based Runners Save folder" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource Text.Primary}"/>
+                                        <TextBlock x:Name="VictorySaveSummaryText" FontSize="12" Foreground="{DynamicResource Accent.Light}" FontWeight="SemiBold" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
                                 </Expander.Header>
                                 <StackPanel>
                                                                 <TextBlock Text="Found automatically: %LOCALAPPDATA%\victory\data\&lt;TITLE_ID&gt;\saves. The title ID is different on every computer, so the launcher looks it up for you. The folder cannot be changed here."
@@ -2253,13 +2383,17 @@
                                                                     <Button Style="{StaticResource SecondaryButton}" Content="Refresh" Click="SaveVicRefresh_Click"/>
                                                                 </WrapPanel>
                                                                 <TextBlock x:Name="SaveVicInfoText" FontSize="12" Foreground="{DynamicResource Text.Secondary}" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                                                <ListBox x:Name="VictorySaveSlotsList" Tag="VIctory" PreviewMouseWheel="SaveList_PreviewMouseWheel" PreviewMouseRightButtonDown="SaveList_PreviewMouseRightButtonDown" PreviewMouseRightButtonUp="SaveList_PreviewMouseRightButtonUp" ItemTemplate="{StaticResource RunnerSaveSlotTemplate}" MaxHeight="220" Background="#1B1B1B" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" Margin="0,8,0,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"/>
                                                             </StackPanel>
                             </Expander>
                         </Border>
                         <Border Background="{DynamicResource Surface.Card}" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" CornerRadius="16" Padding="20,16" Margin="0,0,0,16">
                             <Expander Style="{StaticResource CardExpanderStyle}" IsExpanded="False">
                                 <Expander.Header>
-                                    <TextBlock Text="Original CNF save folder" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource Text.Primary}"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Original CNF save folder" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource Text.Primary}"/>
+                                        <TextBlock x:Name="CnfSaveSummaryText" FontSize="12" Foreground="{DynamicResource Accent.Light}" FontWeight="SemiBold" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
                                 </Expander.Header>
                                 <StackPanel>
                                                                                                 <TextBlock Text="Found automatically in the CNF-Larp folder: data\&lt;TITLE_ID&gt;\saves. The title ID is different on every computer, so the launcher looks it up for you. The folder cannot be changed here."
@@ -2269,13 +2403,17 @@
                                                                     <Button x:Name="CnfSaveOpenButton" Style="{StaticResource PatriotBlueButton}" Content="Open save folder" Margin="0,0,10,0" Click="CnfSaveOpen_Click"/>
                                                                     <Button Style="{StaticResource SecondaryButton}" Content="Refresh" Click="CnfSaveRefresh_Click"/>
                                                                 </WrapPanel>
+                                                                <ListBox x:Name="CnfSaveSlotsList" Tag="CNF" PreviewMouseWheel="SaveList_PreviewMouseWheel" PreviewMouseRightButtonDown="SaveList_PreviewMouseRightButtonDown" PreviewMouseRightButtonUp="SaveList_PreviewMouseRightButtonUp" ItemTemplate="{StaticResource RunnerSaveSlotTemplate}" MaxHeight="220" Background="#1B1B1B" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" Margin="0,10,0,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"/>
                                                             </StackPanel>
                             </Expander>
                         </Border>
                         <Border Background="{DynamicResource Surface.Card}" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" CornerRadius="16" Padding="20,16" Margin="0,0,0,16">
                             <Expander Style="{StaticResource CardExpanderStyle}" IsExpanded="False">
                                 <Expander.Header>
-                                    <TextBlock Text="Larpcity (Community) save folder" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource Text.Primary}"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Larpcity (Community) save folder" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource Text.Primary}"/>
+                                        <TextBlock x:Name="CnfCommunitySaveSummaryText" FontSize="12" Foreground="{DynamicResource Accent.Light}" FontWeight="SemiBold" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
                                 </Expander.Header>
                                 <StackPanel>
                                                                 <TextBlock Text="Found automatically in the CNF-Larp-Community folder: data\&lt;TITLE_ID&gt;\saves. The title ID is different on every computer, so the launcher looks it up for you. The folder cannot be changed here."
@@ -2285,13 +2423,17 @@
                                                                     <Button x:Name="CnfCommunitySaveOpenButton" Style="{StaticResource PatriotBlueButton}" Content="Open save folder" Margin="0,0,10,0" Click="CnfCommunitySaveOpen_Click"/>
                                                                     <Button Style="{StaticResource SecondaryButton}" Content="Refresh" Click="CnfSaveRefresh_Click"/>
                                                                 </WrapPanel>
+                                                                <ListBox x:Name="CnfCommunitySaveSlotsList" Tag="Community CNF-Larp" PreviewMouseWheel="SaveList_PreviewMouseWheel" PreviewMouseRightButtonDown="SaveList_PreviewMouseRightButtonDown" PreviewMouseRightButtonUp="SaveList_PreviewMouseRightButtonUp" ItemTemplate="{StaticResource RunnerSaveSlotTemplate}" MaxHeight="220" Background="#1B1B1B" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" Margin="0,10,0,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"/>
                                                             </StackPanel>
                             </Expander>
                         </Border>
                         <Border Background="{DynamicResource Surface.Card}" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" CornerRadius="16" Padding="20,16" Margin="0,0,0,16">
                             <Expander Style="{StaticResource CardExpanderStyle}" IsExpanded="False">
                                 <Expander.Header>
-                                    <TextBlock Text="Larp-AMD save folder" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource Text.Primary}"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Larp-AMD save folder" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource Text.Primary}"/>
+                                        <TextBlock x:Name="CnfAmdSaveSummaryText" FontSize="12" Foreground="{DynamicResource Accent.Light}" FontWeight="SemiBold" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
                                 </Expander.Header>
                                 <StackPanel>
                                                                 <TextBlock Text="Found automatically in the CNF-Larp-AMD folder: data\&lt;TITLE_ID&gt;\saves. The title ID is different on every computer, so the launcher looks it up for you. The folder cannot be changed here."
@@ -2301,11 +2443,20 @@
                                                                     <Button x:Name="CnfAmdSaveOpenButton" Style="{StaticResource PatriotBlueButton}" Content="Open save folder" Margin="0,0,10,0" Click="CnfAmdSaveOpen_Click"/>
                                                                     <Button Style="{StaticResource SecondaryButton}" Content="Refresh" Click="CnfSaveRefresh_Click"/>
                                                                 </WrapPanel>
+                                                                <ListBox x:Name="CnfAmdSaveSlotsList" Tag="Larp-AMD" PreviewMouseWheel="SaveList_PreviewMouseWheel" PreviewMouseRightButtonDown="SaveList_PreviewMouseRightButtonDown" PreviewMouseRightButtonUp="SaveList_PreviewMouseRightButtonUp" ItemTemplate="{StaticResource RunnerSaveSlotTemplate}" MaxHeight="220" Background="#1B1B1B" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" Margin="0,10,0,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"/>
                                                             </StackPanel>
                             </Expander>
                         </Border>
                         </StackPanel>
                     </Grid>
+                    <Popup x:Name="SaveContextPopup" Placement="MousePoint" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+                        <Border Background="#18202E" BorderBrush="#33415C" BorderThickness="1" CornerRadius="12" Padding="10" Margin="12">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="20" ShadowDepth="4" Direction="270" Opacity="0.55" Color="#000000"/>
+                            </Border.Effect>
+                            <StackPanel x:Name="SaveContextHost" MinWidth="280" MaxWidth="345"/>
+                        </Border>
+                    </Popup>
                     </StackPanel>
                 </ScrollViewer>
 

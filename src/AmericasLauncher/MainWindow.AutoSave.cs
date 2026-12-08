@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
@@ -23,8 +26,24 @@ public partial class MainWindow
     private static readonly string[] AutoSaveAllLabels = { AutoSaveDarner, AutoSaveVictory, AutoSaveCnf, AutoSaveCommunity, AutoSaveAmd };
     private const string AutoSaveBackupName = "saves.old";
 
-    /// <summary>One row of the list: the save, and the runners it is installed in.</summary>
-    public sealed record AutoSaveItem(string Name, string Url, string InstalledOn);
+    /// <summary>One row of the list: the save zip, mission metadata/thumbnail, and runners it is installed in.</summary>
+    public sealed record AutoSaveItem(
+        string Name,
+        string Url,
+        string InstalledOn,
+        string Mission,
+        int Percent,
+        bool IsAutosave,
+        bool HasType,
+        string MetaSummary,
+        ImageSource? Thumbnail)
+    {
+        public bool HasInstalled => !string.IsNullOrEmpty(InstalledOn);
+        public bool HasMission => !string.IsNullOrEmpty(Mission);
+        public bool HasPercent => Percent >= 0;
+        public string PercentText => Percent >= 0 ? $"{Percent}%" : "";
+        public string TypeLabel => IsAutosave ? "Autosave" : "Manual Save";
+    }
 
     private bool _autoSaveBusy;
     private List<(string Name, string Url)> _autoSaveSaves = new();
@@ -106,6 +125,22 @@ public partial class MainWindow
         RebuildAutoSaveList();
     }
 
+    private static string? FindRepoSaveZip(string name)
+    {
+        try
+        {
+            var dir = AppContext.BaseDirectory;
+            for (var i = 0; i < 6 && !string.IsNullOrEmpty(dir); i++)
+            {
+                var candidate = Path.Combine(dir, "saves", name + ".zip");
+                if (File.Exists(candidate)) return candidate;
+                dir = Path.GetDirectoryName(dir);
+            }
+        }
+        catch { }
+        return null;
+    }
+
     private void RebuildAutoSaveList()
     {
         if (AutoSaveListBox == null) return;
@@ -119,20 +154,44 @@ public partial class MainWindow
             if (installed.TryGetValue(AutoSaveCnf, out var c) && c == save.Name) runners.Add(AutoSaveCnf);
             if (installed.TryGetValue(AutoSaveCommunity, out var cc) && cc == save.Name) runners.Add(AutoSaveCommunity);
             if (installed.TryGetValue(AutoSaveAmd, out var ca) && ca == save.Name) runners.Add(AutoSaveAmd);
-            return new AutoSaveItem(save.Name, save.Url, runners.Count == 0 ? "" : "   Installed: " + string.Join(", ", runners));
+
+            var localZip = save.Url.StartsWith(LocalSaveUrlPrefix, StringComparison.OrdinalIgnoreCase)
+                ? LocalSavePath(save.Url)
+                : FindRepoSaveZip(save.Name);
+            var isLocalUserZip = save.Url.StartsWith(LocalSaveUrlPrefix, StringComparison.OrdinalIgnoreCase);
+            var meta = SaveMetadataService.GetCatalogMeta(save.Name, localZip);
+
+            var details = new List<string>();
+            if (meta.SlotCount > 0) details.Add($"{meta.SlotCount} {(meta.SlotCount == 1 ? "slot" : "slots")}");
+            if (meta.TotalBytes > 0) details.Add(SaveMetadataService.FormatBytes(meta.TotalBytes));
+
+            // Only show Autosave / Manual tag for single-slot local user exports/imports, never on multi-slot catalog packs.
+            var showSlotType = isLocalUserZip && meta.SlotCount == 1 && (!string.IsNullOrEmpty(meta.Mission) || meta.Percent >= 0);
+
+            return new AutoSaveItem(
+                save.Name,
+                save.Url,
+                runners.Count == 0 ? "" : "Installed: " + string.Join(", ", runners),
+                meta.Mission,
+                meta.Percent,
+                meta.IsAutosave,
+                showSlotType,
+                string.Join("  ·  ", details),
+                meta.Thumbnail);
         }).ToList();
     }
 
-    private async void AutoSaveInstall_Click(object sender, RoutedEventArgs e)
+    private void RefreshAllSaveViews()
     {
-        if (_autoSaveBusy) return;
-        if (AutoSaveListBox.SelectedItem is not AutoSaveItem save)
-        {
-            LocBox.Show("Choose a save in the list first.", "Auto Save", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
+        UpdateAutoSaveButtons();
+        RebuildAutoSaveList();
+        RefreshSavePage();
+        RefreshVictorySavePage();
+        RefreshCnfSavePaths();
+    }
 
-        // 1) The first Install keeps the current saves folder of each runner as saves.old. Made only when there is none yet.
+    private async Task<bool> EnsureAutoSaveBackupsAsync()
+    {
         var made = new List<string>();
         try
         {
@@ -149,7 +208,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             LocBox.Show("Could not make the saves.old backup: " + ex.Message, "Auto Save", MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
+            return false;
         }
         if (made.Count > 0)
         {
@@ -159,8 +218,72 @@ public partial class MainWindow
                 "This backup stays the same from now on, however often you install. To bring your current save back, press Re-Save.",
                 "Auto Save", MessageBoxButton.OK, MessageBoxImage.Information);
         }
+        return true;
+    }
 
-        // 2) Which runner(s) to install the save into.
+    private async Task ApplyAutoSaveTargetsAsync(AutoSaveItem save, List<string> targets)
+    {
+        if (_autoSaveBusy) return;
+        var missing = targets.Where(t => AutoSaveSavesFolder(t) == null).ToList();
+        if (missing.Count > 0)
+        {
+            LocBox.Show("Start " + string.Join(" and ", missing) + " once first, so its saves folder (data\\<TITLE_ID>\\saves) is created. Nothing was installed there.",
+                "Auto Save", MessageBoxButton.OK, MessageBoxImage.Information);
+            targets = targets.Except(missing).ToList();
+            if (targets.Count == 0) return;
+        }
+
+        _autoSaveBusy = true;
+        UpdateAutoSaveButtons();
+        var zipPath = Path.Combine(Path.GetTempPath(), "AmericasLauncher-save.zip");
+        var done = new List<string>();
+        try
+        {
+            AutoSaveInfoText.Text = "Applying " + save.Name + "...";
+            if (save.Url.StartsWith(LocalSaveUrlPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                File.Copy(LocalSavePath(save.Url), zipPath, true);
+            }
+            else
+            {
+                using var resp = await NvidiaHttp.GetAsync(save.Url, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+                resp.EnsureSuccessStatusCode();
+                await using var file = File.Create(zipPath);
+                await resp.Content.CopyToAsync(file);
+            }
+            foreach (var label in targets)
+            {
+                var saves = AutoSaveSavesFolder(label)!;
+                await Task.Run(() => ReplaceSavesFolder(zipPath, saves));
+                _config.AutoSaveInstalled[label] = save.Name;
+                done.Add(label);
+            }
+            AutoSaveInfoText.Text = "Applied " + save.Name + " into " + string.Join(", ", done) + ".";
+        }
+        catch (Exception ex)
+        {
+            LocBox.Show("Install failed: " + ex.Message, "Auto Save", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            try { File.Delete(zipPath); } catch { /* the temp file is removed by Windows later */ }
+            if (done.Count > 0) _configService.Save(_config);
+            _autoSaveBusy = false;
+            RefreshAllSaveViews();
+        }
+    }
+
+    private async void AutoSaveInstall_Click(object sender, RoutedEventArgs e)
+    {
+        if (_autoSaveBusy) return;
+        if (AutoSaveListBox.SelectedItem is not AutoSaveItem save)
+        {
+            LocBox.Show("Choose a save in the list first.", "Auto Save", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (!await EnsureAutoSaveBackupsAsync()) return;
+
         var darnerBox = new CheckBox { Content = "Darner", IsChecked = true, Margin = new Thickness(0, 0, 0, 8), FontSize = 13, Foreground = System.Windows.Media.Brushes.White };
         var victoryBox = new CheckBox { Content = "VIctory Based Runners", IsChecked = false, Margin = new Thickness(0, 0, 0, 8), FontSize = 13, Foreground = System.Windows.Media.Brushes.White };
         var ok = new Button { Content = "Install", Style = (Style)FindResource("PatriotBlueButton"), Padding = new Thickness(18, 8, 18, 8), IsDefault = true };
@@ -199,55 +322,400 @@ public partial class MainWindow
         if (cnfBox.IsChecked == true) targets.Add(AutoSaveCnf);
         if (communityBox.IsChecked == true) targets.Add(AutoSaveCommunity);
         if (amdBox.IsChecked == true) targets.Add(AutoSaveAmd);
-        var missing = targets.Where(t => AutoSaveSavesFolder(t) == null).ToList();
-        if (missing.Count > 0)
+        await ApplyAutoSaveTargetsAsync(save, targets);
+    }
+
+    // ---- Fluent right-click context window for saves ----
+
+    private void SaveList_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not ListBox list || e.OriginalSource is not DependencyObject dep) return;
+        var item = ItemsControl.ContainerFromElement(list, dep) as ListBoxItem;
+        if (item == null) return;
+        item.IsSelected = true;
+        list.SelectedItem = item.DataContext;
+        item.Focus();
+    }
+
+    private void SaveList_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not ListBox list || e.OriginalSource is not DependencyObject dep) return;
+        var item = ItemsControl.ContainerFromElement(list, dep) as ListBoxItem;
+        if (item == null) return;
+        e.Handled = true;
+
+        if (SaveContextPopup != null) SaveContextPopup.PlacementTarget = list;
+        if (ReferenceEquals(list, AutoSaveListBox) && item.DataContext is AutoSaveItem savePack)
+            ShowSavePackContextMenu(savePack);
+        else if (list.Tag is string runnerLabel && item.DataContext is SaveMetadataService.SaveSlotPreview slot)
+            ShowLiveSlotContextMenu(runnerLabel, slot);
+    }
+
+    private void ShowSavePackContextMenu(AutoSaveItem save)
+    {
+        if (SaveContextPopup == null || SaveContextHost == null) return;
+        SaveContextHost.Children.Clear();
+        SaveContextHost.Children.Add(BuildContextHeader(save.Name, save.Mission, save.PercentText, save.HasPercent, save.MetaSummary, save.Thumbnail));
+        SaveContextHost.Children.Add(MakeContextDivider());
+
+        SaveContextHost.Children.Add(MakeContextAction("\uE73E", "Apply Save...", "Pick runners", primary: true, enabled: !_autoSaveBusy, () =>
         {
-            LocBox.Show("Start " + string.Join(" and ", missing) + " once first, so its saves folder (data\\<TITLE_ID>\\saves) is created. Nothing was installed there.",
-                "Auto Save", MessageBoxButton.OK, MessageBoxImage.Information);
-            targets = targets.Except(missing).ToList();
-            if (targets.Count == 0) return;
+            SaveContextPopup.IsOpen = false;
+            AutoSaveListBox.SelectedItem = save;
+            AutoSaveInstall_Click(this, new RoutedEventArgs());
+        }));
+
+        var detected = AutoSaveAllLabels.Where(l => AutoSaveSavesFolder(l) != null).ToList();
+        if (detected.Count > 0)
+        {
+            SaveContextHost.Children.Add(MakeContextSection("QUICK APPLY TO RUNNER"));
+            foreach (var label in detected)
+            {
+                var target = label;
+                var isApplied = _config.AutoSaveInstalled.TryGetValue(target, out var cur) && cur == save.Name;
+                SaveContextHost.Children.Add(MakeContextAction(
+                    isApplied ? "\uE930" : "\uE768",
+                    "Apply to " + target,
+                    isApplied ? "Applied" : "Ready",
+                    primary: false,
+                    enabled: !_autoSaveBusy,
+                    async () =>
+                    {
+                        SaveContextPopup.IsOpen = false;
+                        if (!await EnsureAutoSaveBackupsAsync()) return;
+                        await ApplyAutoSaveTargetsAsync(save, new List<string> { target });
+                    },
+                    badgeSuccess: isApplied));
+            }
+        }
+        else
+        {
+            SaveContextHost.Children.Add(MakeContextHint("Start any runner once to unlock one-click Quick Apply."));
         }
 
-        // 3) Download the zip and put its saves folder in place of the current one.
-        _autoSaveBusy = true;
-        UpdateAutoSaveButtons();
-        var zipPath = Path.Combine(Path.GetTempPath(), "AmericasLauncher-save.zip");
-        var done = new List<string>();
-        try
+        var hasExtra = AutoSaveHasBackup() || save.Url.StartsWith(LocalSaveUrlPrefix, StringComparison.OrdinalIgnoreCase);
+        if (hasExtra)
+            SaveContextHost.Children.Add(MakeContextDivider());
+
+        if (AutoSaveHasBackup())
         {
-            AutoSaveInfoText.Text = "Installing " + save.Name + "...";
-            if (save.Url.StartsWith(LocalSaveUrlPrefix, StringComparison.OrdinalIgnoreCase))
+            SaveContextHost.Children.Add(MakeContextAction("\uE777", "Re-Save (Restore Backup)", "saves.old", primary: false, enabled: !_autoSaveBusy, () =>
             {
-                File.Copy(LocalSavePath(save.Url), zipPath, true);
-            }
-            else
-            {
-                using var resp = await NvidiaHttp.GetAsync(save.Url, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
-                resp.EnsureSuccessStatusCode();
-                await using var file = File.Create(zipPath);
-                await resp.Content.CopyToAsync(file);
-            }
-            foreach (var label in targets)
-            {
-                var saves = AutoSaveSavesFolder(label)!;
-                await Task.Run(() => ReplaceSavesFolder(zipPath, saves));
-                _config.AutoSaveInstalled[label] = save.Name;
-                done.Add(label);
-            }
-            AutoSaveInfoText.Text = "Installed " + save.Name + " into " + string.Join(", ", done) + ".";
+                SaveContextPopup.IsOpen = false;
+                AutoSaveReSave_Click(this, new RoutedEventArgs());
+            }));
         }
-        catch (Exception ex)
+
+        if (save.Url.StartsWith(LocalSaveUrlPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            LocBox.Show("Install failed: " + ex.Message, "Auto Save", MessageBoxButton.OK, MessageBoxImage.Error);
+            var localPath = LocalSavePath(save.Url);
+            SaveContextHost.Children.Add(MakeContextAction("\uE8B7", "Show Zip in Explorer", "", primary: false, enabled: File.Exists(localPath), () =>
+            {
+                SaveContextPopup.IsOpen = false;
+                if (File.Exists(localPath))
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{localPath}\"") { UseShellExecute = true });
+            }));
+            SaveContextHost.Children.Add(MakeContextAction("\uE74D", "Delete Local Save", "", primary: false, enabled: !_autoSaveBusy, () =>
+            {
+                SaveContextPopup.IsOpen = false;
+                if (LocBox.Show($"Delete local save \"{save.Name}\"?", "Auto Save", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                    return;
+                try
+                {
+                    if (File.Exists(localPath)) File.Delete(localPath);
+                    AutoSaveInfoText.Text = $"Deleted local save {save.Name}.";
+                    RefreshAllSaveViews();
+                }
+                catch (Exception ex)
+                {
+                    LocBox.Show("Could not delete local save: " + ex.Message, "Auto Save", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }, danger: true));
         }
-        finally
+
+        SaveContextPopup.IsOpen = true;
+    }
+
+    private void ShowLiveSlotContextMenu(string runnerLabel, SaveMetadataService.SaveSlotPreview slot)
+    {
+        if (SaveContextPopup == null || SaveContextHost == null) return;
+        SaveContextHost.Children.Clear();
+        SaveContextHost.Children.Add(BuildContextHeader(slot.Title, slot.TypeLabel, slot.PercentText, slot.HasPercent, slot.MetaLine, slot.Thumbnail));
+        SaveContextHost.Children.Add(MakeContextDivider());
+
+        SaveContextHost.Children.Add(MakeContextAction("\uE74A", "Apply / Load First (Make Newest)", "Continue", primary: true, enabled: !_autoSaveBusy, () =>
         {
-            try { File.Delete(zipPath); } catch { /* the temp file is removed by Windows later */ }
-            if (done.Count > 0) _configService.Save(_config);
-            _autoSaveBusy = false;
+            SaveContextPopup.IsOpen = false;
+            try
+            {
+                SaveMetadataService.MarkSlotNewest(slot);
+                AutoSaveInfoText.Text = $"Marked \"{slot.Title}\" as active newest save in {runnerLabel}.";
+                RefreshAllSaveViews();
+            }
+            catch (Exception ex)
+            {
+                LocBox.Show("Could not update save timestamp: " + ex.Message, "Save", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }));
+
+        var otherRunners = AutoSaveAllLabels
+            .Where(l => !string.Equals(l, runnerLabel, StringComparison.OrdinalIgnoreCase) && AutoSaveSavesFolder(l) != null)
+            .ToList();
+        if (otherRunners.Count > 0)
+        {
+            SaveContextHost.Children.Add(MakeContextSection("SYNC SLOT TO RUNNER"));
+            foreach (var targetLabel in otherRunners)
+            {
+                var target = targetLabel;
+                SaveContextHost.Children.Add(MakeContextAction("\uE895", "Copy to " + target, "Sync", primary: false, enabled: !_autoSaveBusy, async () =>
+                {
+                    SaveContextPopup.IsOpen = false;
+                    if (!await EnsureAutoSaveBackupsAsync()) return;
+                    var dest = AutoSaveSavesFolder(target);
+                    if (dest == null) return;
+                    try
+                    {
+                        await Task.Run(() => SaveMetadataService.CopySlotToFolder(slot, dest));
+                        _config.AutoSaveInstalled.Remove(target);
+                        _configService.Save(_config);
+                        AutoSaveInfoText.Text = $"Copied \"{slot.Title}\" from {runnerLabel} to {target}.";
+                        RefreshAllSaveViews();
+                    }
+                    catch (Exception ex)
+                    {
+                        LocBox.Show("Sync failed: " + ex.Message, "Save", MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                }));
+            }
+        }
+
+        SaveContextHost.Children.Add(MakeContextDivider());
+
+        SaveContextHost.Children.Add(MakeContextAction("\uE792", $"Export {runnerLabel} Saves", "Local zip", primary: false, enabled: !_autoSaveBusy, async () =>
+        {
+            SaveContextPopup.IsOpen = false;
+            var srcFolder = AutoSaveSavesFolder(runnerLabel);
+            if (srcFolder == null || !Directory.Exists(srcFolder)) return;
+            var stem = runnerLabel + "." + DateTime.Now.ToString("dd.MM.yyyy-HH.mm");
+            var zipPath = Path.Combine(LocalSavesRoot, LocalSavePrefix + stem + ".zip");
+            for (var n = 2; File.Exists(zipPath); n++)
+                zipPath = Path.Combine(LocalSavesRoot, LocalSavePrefix + stem + "-" + n + ".zip");
+            _autoSaveBusy = true;
             UpdateAutoSaveButtons();
-            RebuildAutoSaveList();
+            try
+            {
+                await Task.Run(() => { Directory.CreateDirectory(LocalSavesRoot); WriteSaveZip(srcFolder, zipPath); });
+                AutoSaveInfoText.Text = $"Exported {runnerLabel} saves to local library.";
+            }
+            catch (Exception ex)
+            {
+                LocBox.Show("Export failed: " + ex.Message, "Auto Save", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                _autoSaveBusy = false;
+                RefreshAllSaveViews();
+            }
+        }));
+
+        SaveContextHost.Children.Add(MakeContextAction("\uE8B7", "Open Save Folder", "", primary: false, enabled: AutoSaveSavesFolder(runnerLabel) != null, () =>
+        {
+            SaveContextPopup.IsOpen = false;
+            var folder = AutoSaveSavesFolder(runnerLabel);
+            if (folder != null && Directory.Exists(folder)) OpenFolder(folder);
+        }));
+
+        SaveContextPopup.IsOpen = true;
+    }
+
+    private static Border BuildContextHeader(string title, string sub, string pctText, bool hasPct, string meta, ImageSource? thumb)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var thumbGrid = new Grid();
+        thumbGrid.Children.Add(new TextBlock
+        {
+            Text = "\uE74E",
+            FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),
+            FontSize = 14,
+            Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#475569")),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        if (thumb != null)
+        {
+            thumbGrid.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Background = new ImageBrush(thumb) { Stretch = Stretch.UniformToFill }
+            });
         }
+        var thumbFrame = new Border
+        {
+            Width = 64,
+            Height = 38,
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#161D2B")),
+            BorderBrush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#2E3A52")),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 10, 0),
+            Child = thumbGrid
+        };
+        Grid.SetColumn(thumbFrame, 0);
+        grid.Children.Add(thumbFrame);
+
+        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var topRow = new WrapPanel();
+        topRow.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = System.Windows.Media.Brushes.White,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 175,
+            Margin = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        if (hasPct)
+        {
+            topRow.Children.Add(new Border
+            {
+                Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#143A5A")),
+                BorderBrush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#0067C0")),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(5, 1, 5, 1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = pctText,
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#71D6FF"))
+                }
+            });
+        }
+        info.Children.Add(topRow);
+
+        var detail = string.Join("  ·  ", new[] { sub, meta }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (!string.IsNullOrEmpty(detail))
+        {
+            info.Children.Add(new TextBlock
+            {
+                Text = detail,
+                FontSize = 11,
+                Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#94A3B8")),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 220,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+        }
+        Grid.SetColumn(info, 1);
+        grid.Children.Add(info);
+
+        return new Border
+        {
+            Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#111723")),
+            BorderBrush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#263248")),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(8),
+            Child = grid
+        };
+    }
+
+    private static Border MakeContextDivider() => new()
+    {
+        Height = 1,
+        Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#273145")),
+        Margin = new Thickness(2, 8, 2, 8)
+    };
+
+    private static TextBlock MakeContextSection(string title) => new()
+    {
+        Text = title,
+        FontSize = 10,
+        FontWeight = FontWeights.Bold,
+        Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#64748B")),
+        Margin = new Thickness(8, 8, 8, 4)
+    };
+
+    private static TextBlock MakeContextHint(string text) => new()
+    {
+        Text = text,
+        FontSize = 11,
+        Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#94A3B8")),
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(8, 4, 8, 2)
+    };
+
+    private Button MakeContextAction(string glyph, string label, string tag, bool primary, bool enabled, Action onClick, bool badgeSuccess = false, bool danger = false)
+    {
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var inkColor = danger ? "#F87171" : primary ? "#FFFFFF" : "#E2E8F0";
+        var icon = new TextBlock
+        {
+            Text = glyph,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),
+            FontSize = 13,
+            Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(primary ? "#FFFFFF" : danger ? "#F87171" : "#71D6FF")),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(icon, 0);
+        row.Children.Add(icon);
+
+        var txt = new TextBlock
+        {
+            Text = label,
+            FontSize = 12.5,
+            FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(inkColor)),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(txt, 1);
+        row.Children.Add(txt);
+
+        if (!string.IsNullOrEmpty(tag))
+        {
+            var badgeBg = badgeSuccess ? "#112B1B" : primary ? "#18000000" : "#1D2638";
+            var badgeFg = badgeSuccess ? "#6CCB5F" : primary ? "#E2E8F0" : "#94A3B8";
+            var badge = new Border
+            {
+                Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(badgeBg)),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 1, 6, 1),
+                Margin = new Thickness(10, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = tag,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(badgeFg))
+                }
+            };
+            Grid.SetColumn(badge, 2);
+            row.Children.Add(badge);
+        }
+
+        var btn = new Button
+        {
+            Content = row,
+            Style = (Style)SaveView.FindResource(primary ? "PatriotBlueButton" : "ContextActionButton"),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(10, 7, 10, 7),
+            Margin = new Thickness(0, 2, 0, 2),
+            IsEnabled = enabled
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
     }
 
     /// <summary>Asks which runner's saves to bring back. Returns the chosen labels, or null when cancelled.</summary>
@@ -321,6 +789,9 @@ public partial class MainWindow
             foreach (var b in backups) _config.AutoSaveInstalled.Remove(b.Label);
             _configService.Save(_config);
             AutoSaveInfoText.Text = "Re-Saved: " + names + ".";
+            RefreshSavePage();
+            RefreshVictorySavePage();
+            RefreshCnfSavePaths();
         }
         catch (Exception ex)
         {
